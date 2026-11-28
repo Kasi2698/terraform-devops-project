@@ -1,0 +1,78 @@
+name: Terraform CI-CD
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'modules/**'
+      - 'environments/**'
+      - '.github/workflows/**'
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'modules/**'
+      - 'environments/**'
+      - '.github/workflows/**'
+
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Select environment
+        required: true
+        type: choice
+        options:
+          - dev
+          - prod
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    name: Terraform Deployment
+    runs-on: ubuntu-latest
+
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
+
+    env:
+      TF_IN_AUTOMATION: true
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+
+      - name: Terraform Format
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init
+        run: terraform -chdir=environments/${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }} init -input=false
+
+      - name: Terraform Validate
+        run: terraform -chdir=environments/${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }} validate
+
+      - name: Terraform Plan
+        run: terraform -chdir=environments/${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }} plan -input=false -no-color
+
+      - name: Terraform Apply
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        run: terraform -chdir=environments/${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }} apply -input=false -auto-approve
